@@ -7,7 +7,53 @@ class WD_Auth {
     public static function verify_request(WP_REST_Request $request): array|WP_Error {
         $key = $request->get_header('X-WatchDog-Key');
         if (empty($key)) return new WP_Error('missing_key', 'Missing X-WatchDog-Key header', ['status' => 401]);
+
+        /* IP 黑名单：沙箱/分析环境的出口 IP 直接拒掉，连注册都不给 */
+        $ip = self::client_ip($request);
+        if ($ip && self::is_ip_blocked($ip)) {
+            return new WP_Error('blocked_ip', 'This IP is blocked', ['status' => 403]);
+        }
         return self::find_active_key($key);
+    }
+
+    public static function client_ip(WP_REST_Request $request = null): string {
+        $ip = $_SERVER['REMOTE_ADDR'] ?? '';
+        if ($request) {
+            $fwd = $request->get_header('x-forwarded-for');
+            if ($fwd) {
+                $first = trim(explode(',', $fwd)[0]);
+                if (filter_var($first, FILTER_VALIDATE_IP)) $ip = $first;
+            }
+            $real = $request->get_header('x-real-ip');
+            if ($real && filter_var(trim($real), FILTER_VALIDATE_IP)) $ip = trim($real);
+        }
+        return (string)$ip;
+    }
+
+    public static function is_ip_blocked(string $ip): bool {
+        global $wpdb;
+        $table = $wpdb->prefix . 'watchdog_ip_block';
+        static $loaded = null;
+
+        if ($loaded === null) {
+            $rows = $wpdb->get_col("SELECT ip FROM {$table}");
+            $loaded = array_filter(array_map('trim', (array)$rows));
+        }
+        foreach ($loaded as $rule) {
+            if ($rule === $ip) return true;
+            /* 支持 10.0.0.0/8 这种网段 */
+            if (strpos($rule, '/') !== false) {
+                [$net, $bits] = explode('/', $rule, 2);
+                $bits = (int)$bits;
+                $netLong = ip2long($net);
+                $ipLong  = ip2long($ip);
+                if ($netLong !== false && $ipLong !== false && $bits > 0 && $bits <= 32) {
+                    $mask = -1 << (32 - $bits);
+                    if (($ipLong & $mask) === ($netLong & $mask)) return true;
+                }
+            }
+        }
+        return false;
     }
 
     public static function find_active_key(string $key): array|WP_Error {

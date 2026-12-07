@@ -14,9 +14,11 @@ $nav_items = [
     ['wd-registry',  '注册表',       'icon-reg'],
     ['wd-winusers',  'Win 用户',     'icon-users'],
     ['wd-delivery',  '远程投递',     'icon-delivery'],
+    ['wd-update',    '远程更新',     'icon-delivery'],
     ['wd-api-keys',  'API 管理',    'icon-key'],
     ['wd-accounts',  '子账号',       'icon-user'],
     ['wd-kook',      'KOOK 机器人',  'icon-bot'],
+    ['wd-recv',      '文件接收管理', 'icon-folder'],
 ];
 ?>
 <!DOCTYPE html>
@@ -90,3 +92,5 @@ $nav_items = [
     </header>
 
     <div class="wd-content">
+
+

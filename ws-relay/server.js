@@ -8,6 +8,37 @@ const { verifyToken } = require('./auth');
 
 const PORT = parseInt(process.env.WS_PORT || '8765', 10);
 
+// ── 状态即时上报 ────────────────────────────────────────
+// agent 的 /cmd 通道一建立/断开，立刻通知 WordPress，避免"下线两分钟才显示离线"
+const SERVER_URL = process.env.SERVER_URL || '';
+const API_KEY    = process.env.API_KEY || '';
+const nodeHttp   = require('http');
+const nodeHttps  = require('https');
+
+function notifyServer(hostId, event) {
+    if (!SERVER_URL || !API_KEY) return;
+    let u;
+    try { u = new URL(SERVER_URL.replace(/\/$/, '') + '/relay_event'); } catch (_) { return; }
+    const body = JSON.stringify({ host_id: hostId, event });
+    const lib  = u.protocol === 'https:' ? nodeHttps : nodeHttp;
+    const req  = lib.request({
+        hostname: u.hostname,
+        port: u.port || (u.protocol === 'https:' ? 443 : 80),
+        path: u.pathname + u.search,
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+            'Content-Length': Buffer.byteLength(body),
+            'X-WatchDog-Key': API_KEY
+        },
+        timeout: 4000
+    }, (res) => { res.resume(); });
+    req.on('error', () => {});
+    req.on('timeout', () => { try { req.destroy(); } catch (_) {} });
+    req.write(body);
+    req.end();
+}
+
 // ── 连接注册表 ──────────────────────────────────────────
 
 // 客户端（Windows Agent）连接
@@ -245,11 +276,13 @@ function handleCmd(ws, hostId) {
         const conn = agentConnections.get(hostId);
         if (conn) conn.cmdWs = null;
         console.log(`[cmd] agent disconnected host_id=${hostId}`);
+        notifyServer(hostId, 'offline');
     });
 
     ws.on('error', (err) => console.error(`[cmd] agent error host_id=${hostId}`, err));
 
     console.log(`[cmd] agent connected host_id=${hostId}`);
+    notifyServer(hostId, 'online');
 }
 
 // ── /camera 处理 ───────────────────────────────────────
@@ -501,3 +534,4 @@ process.on('SIGTERM', () => {
     console.log('SIGTERM received, shutting down...');
     httpServer.close(() => process.exit(0));
 });
+

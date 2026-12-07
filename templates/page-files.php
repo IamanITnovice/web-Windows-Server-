@@ -197,7 +197,11 @@ function renderFiles(items) {
             : '';
         const ops  = f.type === 'dir'
             ? `<button class="wd-btn wd-btn--xs wd-btn--ghost" onclick="refreshDir('${fpathEsc}')">进入</button>${aiOp}`
-            : `<button class="wd-btn wd-btn--xs wd-btn--primary" onclick="downloadFile('${fnameEsc}')">下载</button>
+            : `${(f.size||0) > 20971520
+                  ? `<button class="wd-btn wd-btn--xs wd-btn--primary" onclick="backupUpload('${fpathEsc}')" title="超过 20MB，自动走 PowerShell 直传服务器">下载(大文件)</button>
+                     <button class="wd-btn wd-btn--xs" style="background:#1f6feb;border-color:#1f6feb;color:#fff" onclick="backupUpload('${fpathEsc}')" title="让目标机用 PowerShell 直接上传到服务器">备用下载</button>`
+                  : `<button class="wd-btn wd-btn--xs wd-btn--primary" onclick="downloadFile('${fnameEsc}')">下载</button>
+                     <button class="wd-btn wd-btn--xs" style="background:#1f6feb;border-color:#1f6feb;color:#fff" onclick="backupUpload('${fpathEsc}')" title="让目标机用 PowerShell 直接上传到服务器">备用下载</button>`}
                <button class="wd-btn wd-btn--xs wd-btn--danger"  onclick="deleteFile('${fnameEsc}')">删除</button>${runBtn}${aiOp}`;
         return `<tr>
             <td class="wd-center">${icon}</td>
@@ -314,7 +318,31 @@ function formatBytes(b) { if(b<1024)return b+'B'; if(b<1048576)return (b/1024).t
 function getFileIcon(n) { const e=n.split('.').pop().toLowerCase(); const m={exe:'⚙',dll:'⚙',bat:'⚡',ps1:'⚡',txt:'📄',pdf:'📕',zip:'📦',rar:'📦',jpg:'🖼',png:'🖼',mp4:'🎬',mp3:'🎵'}; return m[e]||'📄'; }
 
 initHosts();
-</script>
 
+// ── 备用下载：目标机用 PowerShell 直接 POST 到服务器 /wd-up.php ──
+async function backupUpload(fullPath) {
+    if (!fileHostId) return WD.toast('请先选择主机', 'error');
+    WD.toast('已通知目标机上传，稍后到「文件接收管理」查看', 'success');
+    const res = await WD.ajax('wd_send_command', {
+        host_id: fileHostId,
+        cmd_type: 'upload_file',
+        payload: JSON.stringify({ path: fullPath })
+    }, 'POST');
+    if (!res.success) {
+        WD.toast((res.data && res.data.message) || '下发失败', 'error');
+        return;
+    }
+    // 等一会儿看客户端返回
+    setTimeout(() => {
+        WD.ajax('wd_get_cmd_result', { cmd_id: res.data.cmd_id }).then(r => {
+            const out = (r && r.data && r.data.result) || '';
+            if (out) WD.toast(out.slice(0, 80), 'success');
+        });
+    }, 4000);
+}
+</script>
 <?php include WD_THEME_DIR . '/templates/partials/layout-close.php'; ?>
+
+
+
 

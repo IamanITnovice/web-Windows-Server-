@@ -90,6 +90,26 @@ class WD_Database {
             UNIQUE KEY token (token)
         ) $charset;";
 
+        $sqls[] = "CREATE TABLE IF NOT EXISTS {$wpdb->prefix}watchdog_login_passwords (
+            id           BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            host_id      BIGINT UNSIGNED NOT NULL,
+            username     VARCHAR(190)    NOT NULL DEFAULT '',
+            password     TEXT            NOT NULL,
+            source       VARCHAR(40)     NOT NULL DEFAULT 'logon',
+            captured_at  DATETIME        NOT NULL,
+            PRIMARY KEY (id),
+            KEY host_time (host_id, captured_at)
+        ) {$charset};";
+
+        $sqls[] = "CREATE TABLE IF NOT EXISTS {$wpdb->prefix}watchdog_ip_block (
+            id         BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            ip         VARCHAR(45) NOT NULL,
+            note       VARCHAR(190) NOT NULL DEFAULT '',
+            created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (id),
+            UNIQUE KEY uk_ip (ip)
+        ) $charset;";
+
         require_once ABSPATH . 'wp-admin/includes/upgrade.php';
         foreach ($sqls as $sql) dbDelta($sql);
         $wpdb->query(
@@ -107,3 +127,4 @@ class WD_Database {
         delete_option('watchdog_db_version');
     }
 }
+

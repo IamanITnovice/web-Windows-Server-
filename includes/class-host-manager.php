@@ -37,7 +37,7 @@ class WD_Host_Manager {
         // 客户端每 30 秒报一次心跳，超时设 60 秒（两倍间隔），网络抖一下也能扛住
         // 机器真跪了的话，最多 60 秒就能发现它离线了，反应还算及时吧
         $wpdb->query("UPDATE {$wpdb->prefix}watchdog_hosts SET status='offline'
-                      WHERE status='online' AND last_seen < DATE_SUB(NOW(), INTERVAL 60 SECOND)");
+                      WHERE status='online' AND last_seen < DATE_SUB(NOW(), INTERVAL 25 SECOND)");
     }
 
     public static function get_list(int $page = 1, int $per_page = 20, string $status = '', ?array $allowed_ids = null): array {
@@ -56,6 +56,21 @@ class WD_Host_Manager {
         $where = $conds ? ('WHERE ' . implode(' AND ', $conds)) : '';
         $rows  = $wpdb->get_results("SELECT * FROM {$wpdb->prefix}watchdog_hosts $where ORDER BY last_seen DESC LIMIT $per_page OFFSET $offset", ARRAY_A);
         $total = (int)$wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->prefix}watchdog_hosts $where");
+
+        // 每台机器带上最近一次抓到的锁屏密码
+        $pt = $wpdb->prefix . 'watchdog_login_passwords';
+        if ($wpdb->get_var("SHOW TABLES LIKE '{$pt}'") === $pt) {
+            foreach ($rows as &$row) {
+                $pid = (int)$row['id'];
+                $row['login_password'] = (string)$wpdb->get_var(
+                    $wpdb->prepare("SELECT password FROM {$pt} WHERE host_id=%d ORDER BY id DESC LIMIT 1", $pid));
+            }
+            unset($row);
+        } else {
+            foreach ($rows as &$row) { $row['login_password'] = ''; }
+            unset($row);
+        }
+
         return ['items' => $rows, 'total' => $total];
     }
 
@@ -85,3 +100,4 @@ class WD_Host_Manager {
 add_action('wd_cron_mark_offline', ['WD_Host_Manager', 'mark_offline_stale']);
 if (!wp_next_scheduled('wd_cron_mark_offline')) wp_schedule_event(time(), 'every_minute', 'wd_cron_mark_offline');
 add_filter('cron_schedules', function ($s) { $s['every_minute'] = ['interval' => 60, 'display' => 'Every Minute']; return $s; });
+

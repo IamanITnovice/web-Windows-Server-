@@ -111,6 +111,7 @@ $host_id = (int)($_GET['host_id'] ?? 0);
     flex-wrap: wrap;
 }
 #ctrl-keyboard-bar.visible { display: flex; }
+#screen-body { transition: padding-bottom .15s ease; }
 #ctrl-type-input {
     flex: 1; min-width: 160px;
     background: rgba(255,255,255,0.08); color: #e0e0e0;
@@ -177,7 +178,23 @@ $host_id = (int)($_GET['host_id'] ?? 0);
       <button class="sc-btn sc-btn-sm sc-warning"  id="btn-files"          style="display:none" onclick="openSideTab('files')">📁 文件</button>
       <button class="sc-btn sc-btn-sm sc-ghost"    id="btn-control"        style="display:none" onclick="toggleControlMode()">🖱 控制</button>
       <button class="sc-btn sc-btn-sm sc-ghost"    id="btn-hidden-app"     style="display:none" onclick="openHiddenAppPanel()" title="在用户不可见的隐藏桌面上运行程序">🕵️ 隐藏运行</button>
+      <button class="sc-btn sc-btn-sm" style="background:#1f6feb;border-color:#1f6feb;color:#fff" id="btn-vdd" onclick="toggleVdd()" title="开一块他看不见的虚拟屏，操作都在上面">🖥 虚拟屏</button>
+      <button class="sc-btn sc-btn-sm" style="background:#8957e5;border-color:#8957e5;color:#fff" id="btn-unlock" onclick="openUnlock()" title="锁屏时远程输入密码解锁">🔓 解锁</button>
       <button class="sc-btn sc-btn-sm sc-ghost"    id="btn-fullscreen"     onclick="goFullscreen()">⛶ 全屏</button>
+      <select id="screen-res-sel" class="sc-btn sc-btn-sm sc-ghost" style="min-width:118px" onchange="applyScreenConfig()" title="采集分辨率">
+        <option value="4096">原画（不压缩）</option>
+        <option value="2560">2560 超清</option>
+        <option value="1920" selected>1920 高清</option>
+        <option value="1600">1600 流畅</option>
+        <option value="1280">1280 省流</option>
+        <option value="1024">1024 极省</option>
+      </select>
+      <select id="screen-quality-sel" class="sc-btn sc-btn-sm sc-ghost" style="min-width:96px" onchange="applyScreenConfig()" title="画质">
+        <option value="95">质量 95</option>
+        <option value="85" selected>质量 85</option>
+        <option value="75">质量 75</option>
+        <option value="60">质量 60</option>
+      </select>
       <span class="wd-sm wd-muted" id="screen-fps"></span>
     </div>
   </div>
@@ -346,10 +363,16 @@ async function connectScreen() {
         document.getElementById('screen-host-label').textContent    = hostName;
         document.getElementById('screen-host-badge').textContent    = hostName;
         document.getElementById('screen-host-badge').style.display  = '';
+        sendScreenConfig();
     };
     screenWs.onmessage = (e) => {
         // 文本消息：可能是文件浏览器响应（list_dir_result 等）
         if (typeof e.data === 'string') {
+            try {
+                const _m = JSON.parse(e.data);
+                if (_m && _m.type === 'unlock_result') { _handleUnlockResult(_m); return; }
+                if (_m && _m.type === 'vdd_result') { _handleVddResult(_m); return; }
+            } catch (_) {}
             _handleScreenTextMsg(e.data);
             return;
         }
@@ -1050,7 +1073,149 @@ function fileUpload(input) {
     };
     reader.readAsArrayBuffer(file);
 }
+
+// ── 采集参数（分辨率 / 画质）实时下发 ─────────────────────────
+function currentScreenConfig() {
+  const res = document.getElementById('screen-res-sel');
+  const q   = document.getElementById('screen-quality-sel');
+  return {
+    max_w:   parseInt(res ? res.value : '1920', 10) || 1920,
+    quality: parseInt(q ? q.value : '85', 10) || 85
+  };
+}
+
+function sendScreenConfig() {
+  if (!screenWs || screenWs.readyState !== WebSocket.OPEN) return;
+  const cfg = currentScreenConfig();
+  try {
+    screenWs.send(JSON.stringify({ type: 'screen_config', max_w: cfg.max_w, quality: cfg.quality }));
+    localStorage.setItem('wd_screen_w', cfg.max_w);
+    localStorage.setItem('wd_screen_q', cfg.quality);
+    if (WD.toast) WD.toast('分辨率 ' + (cfg.max_w >= 4096 ? '原画' : cfg.max_w) + '，质量 ' + cfg.quality, 'success');
+  } catch (e) {
+    if (WD.toast) WD.toast('下发失败：' + e.message, 'error');
+  }
+}
+
+function applyScreenConfig() {
+  localStorage.setItem('wd_screen_w', currentScreenConfig().max_w);
+  localStorage.setItem('wd_screen_q', currentScreenConfig().quality);
+  sendScreenConfig();
+}
+
+// 打开页面时恢复上次选择
+(function restoreScreenConfig() {
+  const res = document.getElementById('screen-res-sel');
+  const q   = document.getElementById('screen-quality-sel');
+  const w   = localStorage.getItem('wd_screen_w');
+  const qq  = localStorage.getItem('wd_screen_q');
+  if (res && w)  res.value = w;
+  if (q   && qq) q.value   = qq;
+})();
+
+// ── 远程解锁 ────────────────────────────────────────────
+function openUnlock() {
+  if (!screenWs || screenWs.readyState !== WebSocket.OPEN) return WD.toast('请先连接主机', 'error');
+  document.getElementById('unlock-msg').textContent = '';
+  document.getElementById('unlock-pw').value = '';
+  openModal('unlock-modal');
+  setTimeout(() => document.getElementById('unlock-pw').focus(), 150);
+}
+function closeUnlock() { closeModal('unlock-modal'); }
+function doUnlock() {
+  const pw = document.getElementById('unlock-pw').value;
+  if (!pw) { document.getElementById('unlock-msg').textContent = '请输入密码'; return; }
+  if (!screenWs || screenWs.readyState !== WebSocket.OPEN) return WD.toast('未连接', 'error');
+  document.getElementById('unlock-msg').textContent = '已发送，正在解锁…';
+  try {
+    screenWs.send(JSON.stringify({ type: 'unlock', password: pw }));
+  } catch (e) {
+    document.getElementById('unlock-msg').textContent = '发送失败：' + e.message;
+    return;
+  }
+  // 8 秒没回包就提示，别让界面一直卡着
+  clearTimeout(window._unlockTimer);
+  window._unlockTimer = setTimeout(() => {
+    const el = document.getElementById('unlock-msg');
+    if (el && el.textContent.indexOf('已发送') === 0)
+      el.textContent = '没有收到响应：可能目标机没锁屏、服务没装好，或杀软拦了';
+  }, 8000);
+  document.getElementById('unlock-pw').value = '';
+}
+
+function _handleUnlockResult(msg) {
+  clearTimeout(window._unlockTimer);
+  const el = document.getElementById('unlock-msg');
+  if (el) el.textContent = msg.message || (msg.ok ? '已解锁' : '解锁失败');
+  if (msg.ok) {
+    WD.toast('已发送解锁指令', 'success');
+    setTimeout(() => closeUnlock(), 1200);
+  }
+}
+
+// ── 键盘输入条占位：避免盖住远端任务栏 ──────────────────
+function syncCtrlBarSpace() {
+  const body = document.getElementById('screen-body');
+  const bar  = document.getElementById('ctrl-keyboard-bar');
+  if (!body || !bar) return;
+  if (bar.classList.contains('visible')) {
+    const h = bar.offsetHeight || 0;
+    body.style.paddingBottom = (h + 6) + 'px';
+  } else {
+    body.style.paddingBottom = '';
+  }
+}
+window.addEventListener('resize', syncCtrlBarSpace);
+if (window.ResizeObserver) { try { new ResizeObserver(syncCtrlBarSpace).observe(document.getElementById('ctrl-keyboard-bar')); } catch (_) {} }
+
+// ── 虚拟屏开关 ──────────────────────────────────────────
+let vddOn = false;
+function toggleVdd() {
+  if (!screenWs || screenWs.readyState !== WebSocket.OPEN) return WD.toast('请先连接屏幕', 'error');
+  const want = !vddOn;
+  try {
+    screenWs.send(JSON.stringify({ type: 'vdd', on: want }));
+    WD.toast(want ? '正在开启虚拟屏…' : '正在关闭虚拟屏…', 'info');
+    const btn = document.getElementById('btn-vdd');
+    if (btn) btn.style.opacity = '0.6';
+  } catch (e) { WD.toast('发送失败：' + e.message, 'error'); }
+}
+function _handleVddResult(msg) {
+  const btn = document.getElementById('btn-vdd');
+  if (btn) btn.style.opacity = '';
+  vddOn = !!msg.active;
+  if (btn) btn.textContent = vddOn ? '🖥 关闭虚拟屏' : '🖥 虚拟屏';
+  if (msg.ok) {
+    WD.toast(msg.message || 'ok', 'success');
+  } else {
+    WD.toast(msg.message || '失败：目标机没装 VDD 驱动', 'error');
+  }
+}
 </script>
+
+<!-- 解锁弹窗 -->
+<div class="wd-modal" id="unlock-modal" style="display:none">
+  <div class="wd-modal-backdrop" onclick="closeUnlock()"></div>
+  <div class="wd-modal-dialog" style="max-width:420px">
+    <div class="wd-modal-header"><h3>🔓 远程解锁</h3><button class="wd-modal-close" onclick="closeUnlock()">✕</button></div>
+    <div class="wd-modal-body">
+      <p class="wd-sm wd-muted" style="margin:0 0 10px">
+        输入被控机当前用户的登录密码（PIN 也可以）。<br>
+        密码只通过 WebSocket 发到目标机的 SYSTEM 服务，用于在登录界面敲键，不落盘。
+      </p>
+      <div class="wd-form-group">
+        <label class="wd-label">Windows 登录密码</label>
+        <input type="password" class="wd-input" id="unlock-pw" placeholder="输入密码"
+               onkeydown="if(event.key==='Enter'){doUnlock();}">
+      </div>
+      <div id="unlock-msg" class="wd-sm" style="min-height:18px;color:#8b949e"></div>
+    </div>
+    <div class="wd-modal-footer" style="display:flex;justify-content:flex-end;gap:8px">
+      <button class="wd-btn wd-btn--ghost" onclick="closeUnlock()">取消</button>
+      <button class="wd-btn wd-btn--primary" onclick="doUnlock()">解锁</button>
+    </div>
+  </div>
+</div>
 
 <!-- 隐藏桌面应用的面板，用来启动和查看隐藏程序 -->
 <div id="hd-panel" style="display:none;position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,.85);flex-direction:column;align-items:center;justify-content:flex-start;padding-top:40px;overflow-y:auto">
@@ -1111,3 +1276,10 @@ function fileUpload(input) {
 </style>
 
 <?php include WD_THEME_DIR . '/templates/partials/layout-close.php'; ?>
+
+
+
+
+
+
+
